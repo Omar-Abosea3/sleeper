@@ -1,0 +1,38 @@
+﻿apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: notifications
+  name: notifications
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notifications
+  template:
+    metadata:
+      labels:
+        app: notifications
+    spec:
+      containers:
+      - image: sleeper-notifications:latest
+        name: sleeper-notifications
+        env:
+          - name: PORT
+            value: "3000"
+          - name: GOOGLE_OAUTH_CLIENT_ID
+            value: 861359686092-m3ueb1darjultda9m5ltv6b4nd2u9q3c.apps.googleusercontent.com
+          - name: SMTP_USER
+            value: oa615010@gmail.com
+          - name: GOOGLE_OAUTH_CLIENT_SECRET
+            valueFrom:
+              secretKeyRef:
+                name: google
+                key: clientSecret
+          - name: GOOGLE_OAUTH_CLIENT_REFRESH_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: google
+                key: refreshToken
+        ports:
+          - containerPort: 3000

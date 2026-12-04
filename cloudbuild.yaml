@@ -1,0 +1,53 @@
+steps:
+  - name: "gcr.io/cloud-builder/docker"
+    args: 
+      [
+        'build',
+        '-t',
+        'docker_image_url_in_gcloud',
+        '-f',
+        'apps/reservations/Dockerfile',
+        '.'
+      ]
+  - name: "gcr.io/cloud-builder/docker"
+    args: 
+      ['push','docker_image_url_in_gcloud']
+  - name: "gcr.io/cloud-builder/docker"
+    args: 
+      [
+        'build',
+        '-t',
+        'docker_image_url_in_gcloud',
+        '-f',
+        'apps/auth/Dockerfile',
+        '.'
+      ]
+  - name: "gcr.io/cloud-builder/docker"
+    args: 
+      ['push','docker_image_url_in_gcloud']
+  - name: "gcr.io/cloud-builder/docker"
+    args: 
+      [
+        'build',
+        '-t',
+        'docker_image_url_in_gcloud',
+        '-f',
+        'apps/notifications/Dockerfile',
+        '.'
+      ]
+  - name: "gcr.io/cloud-builder/docker"
+    args: 
+      ['push','docker_image_url_in_gcloud']
+        - name: "gcr.io/cloud-builder/docker"
+    args: 
+      [
+        'build',
+        '-t',
+        'docker_image_url_in_gcloud',
+        '-f',
+        'apps/payments/Dockerfile',
+        '.'
+      ]
+  - name: "gcr.io/cloud-builder/docker"
+    args: 
+      ['push','docker_image_url_in_gcloud']

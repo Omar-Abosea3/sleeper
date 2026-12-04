@@ -1,0 +1,9 @@
+packages:
+  - "apps/*"
+  - "libs/*"
+
+allowBuilds:
+  bcrypt: false
+
+publicHoistPattern:
+  - "*"
