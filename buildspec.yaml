@@ -1,0 +1,21 @@
+version: 0.2
+
+phases:
+  pre_build:
+    commands:
+    # aws login command (the first command in push commands) | docker login command (the second command in push commands)
+      - aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com
+  build:
+    commands: 
+      - docker build -t reservations -f ./apps/reservations/Dockerfile .
+      # the second image in the following command should be image in aws
+      - docker tag sleeper-reservations:latest sleeper-reservations:latest 
+      - docker build -t reservations -f ./apps/auth/Dockerfile .
+      - docker tag sleeper-auth:latest sleeper-auth:latest 
+      - docker build -t reservations -f ./apps/notifications/Dockerfile .
+      - docker tag sleeper-notifications:latest sleeper-notifications:latest 
+      - docker build -t reservations -f ./apps/payments/Dockerfile .
+      - docker tag sleeper-payments:latest sleeper-payments:latest
+  post_build:
+    commands:
+      # the last command of  docker push from aws 
