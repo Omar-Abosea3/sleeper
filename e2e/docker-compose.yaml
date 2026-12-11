@@ -1,0 +1,37 @@
+
+services:
+  e2e:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    volumes:
+      - ./specs:/usr/src/app/specs
+    depends_on:
+      - reservations
+      - auth
+      - payments
+      - notifications
+      - mongo
+
+  reservations:
+    image: sleeper-reservations:latest
+    env_file:
+      - ../apps/reservations/.env
+
+  auth:
+    image: sleeper-auth:latest
+    env_file:
+      - ../apps/auth/.env
+
+  payments:
+    image: sleeper-payments:latest
+    env_file:
+      - ../apps/payments/.env
+
+  notifications:
+    image: sleeper-notifications:latest
+    env_file:
+      - ../apps/notifications/.env
+
+  mongo:
+    image: mongo

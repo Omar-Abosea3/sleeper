@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "target": "ES2022",
+    "ignoreDeprecations": "6.0",
+    "noImplicitAny": true,
+    "sourceMap": true,
+    "rootDir": "./specs",
+    "outDir": "dist",
+    "baseUrl": ".",
+    "strict": true,
+    "skipLibCheck": true,
+    "types": ["jest", "node"]
+  },
+  "include": ["specs/**/*"]
+}
