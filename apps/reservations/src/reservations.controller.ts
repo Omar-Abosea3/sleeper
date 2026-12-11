@@ -2,7 +2,7 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, UseGuards } from '@n
 import { ReservationsService } from './reservations.service.js';
 import { CreateReservationDto } from './dto/create-reservation.dto.js';
 import { UpdateReservationDto } from './dto/update-reservation.dto.js';
-import {CurrentUser, JwtAuthGuard,type UserDto} from "@app/common";
+import {CurrentUser, JwtAuthGuard,Roles,type UserDto} from "@app/common";
 
 @Controller('reservations')
 export class ReservationsController {
@@ -34,6 +34,7 @@ export class ReservationsController {
 
   @UseGuards(JwtAuthGuard)
   @Delete(':id')
+  @Roles('Admin')
   async remove(@Param('id') id: string) {
     return this.reservationsService.remove(id);
   }
