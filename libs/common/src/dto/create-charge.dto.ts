@@ -3,16 +3,19 @@ import {
   IsDefined,
   IsNotEmptyObject,
   IsNumber,
+  IsOptional,
+  IsPositive,
   ValidateNested,
 } from 'class-validator';
 import {Type} from 'class-transformer';
 
 export class CreateChargeDto {
-  @IsDefined()
+  @IsOptional()
   @IsNotEmptyObject()
   @ValidateNested()
   @Type(() => CardDto)
-  card: CardDto;
-  @IsNumber()
+  card?: CardDto;
+  @IsNumber({maxDecimalPlaces:2})
+  @IsPositive()
   amount: number;
 }

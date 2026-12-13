@@ -45,7 +45,8 @@ services:
       target: development
 
     command: pnpm run start:dev payments
-
+    ports:
+      - "3005:3005"
     env_file:
       - ./apps/payments/.env
 

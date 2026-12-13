@@ -1,126 +1,336 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Sleeper
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+A reservation and payments platform built as a **NestJS microservices monorepo**. Four independently deployable services share one TypeScript codebase and communicate over NestJS TCP transport, while HTTP is exposed only where clients need it.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+The system covers the full booking path: user registration and login, JWT-based sessions, role-protected reservation management, Stripe payments, and transactional email notifications.
 
-## Description
+## Architecture
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
-
-```bash
-$ pnpm install
+```text
+   Client
+     │ HTTP :3000
+     ▼
+ reservations ──────────────────────► MongoDB
+     │        │
+     │        └── TCP: create_charge ──► payments ────────────► Stripe API
+     │                                      │
+     │                                      └── TCP: notify_email ──► notifications ──► Gmail (OAuth2)
+     │
+     └── TCP: authenticate ──► auth ────► MongoDB
+                                 ▲
+   Client ── HTTP :3001 ────────┘
 ```
 
-## Compile and run the project
+- **reservations** is the only business API exposed to end users. It validates the caller's JWT by asking the auth service, then persists bookings in MongoDB.
+- **auth** issues and verifies JWTs. It runs both HTTP (for clients) and TCP (for other services).
+- **payments** is TCP-only. It creates Stripe PaymentIntents and Checkout Sessions, and emits email events after a successful charge.
+- **notifications** is TCP-only. It consumes `notify_email` events and sends mail through Nodemailer using Gmail OAuth2.
 
-```bash
-# development
-$ pnpm run start
+## Services
 
-# watch mode
-$ pnpm run start:dev
+| Service | Responsibility | Transport | Local port |
+| --- | --- | --- | --- |
+| `reservations` | Reservation CRUD, user linking, payment orchestration | HTTP | `3000` |
+| `auth` | Registration, login, JWT issue/verify, roles | HTTP + TCP | `3001` (HTTP), internal TCP |
+| `payments` | Stripe PaymentIntents and Checkout Sessions | TCP | internal only |
+| `notifications` | Transactional email via Gmail OAuth2 | TCP | internal only |
 
-# production mode
-$ pnpm run start:prod
+Ports and service addresses are environment-driven. The Kubernetes chart uses its own port assignments; see [Deployment](#deployment).
+
+## Features
+
+### Authentication and authorization
+
+- Registration with email validation and strong-password rules.
+- Passwords hashed with **bcrypt**; plaintext passwords are never persisted.
+- **Passport** local strategy for credential verification and JWT strategy for token validation.
+- JWTs signed with `@nestjs/jwt`, delivered in an **HTTP-only `Authentication` cookie** with a configurable expiry, and also accepted through an `Authentication` header.
+- A shared `JwtAuthGuard` validates tokens across services by sending them to the auth service over TCP (`authenticate` message pattern).
+- Role-based access control through a `@Roles()` decorator. Role membership is checked in the guard, and `DELETE /reservations/:id` is restricted to `Admin`.
+- `@CurrentUser()` parameter decorator exposes the authenticated user to controllers.
+
+### Reservations
+
+- Full CRUD REST API.
+- Nested DTO validation with `class-validator` and `class-transformer`, including date coercion and a validated charge payload.
+- Every reservation is linked to the authenticated user (`userId`) and to the payment (`invoiceId`).
+- A reservation is only written after the payments service confirms the charge.
+
+### Payments
+
+- Stripe **PaymentIntents** for direct charges.
+- Stripe **Checkout Sessions** with success/cancel URLs and a client reference to the reservation.
+- Amounts are validated as positive decimals and converted to the smallest currency unit.
+- A payment event triggers the notification flow without blocking the HTTP response.
+
+### Notifications
+
+- Dedicated microservice using **Nodemailer** with Gmail **OAuth2** (client ID, client secret, refresh token).
+- Consumes `notify_email` events from payments, so email delivery is decoupled from the request path.
+
+### Shared platform library (`@app/common`)
+
+- Abstract Mongoose repository with typed `create`, `find`, `findOne`, `findOneAndUpdate` and `findOneAndDelete`, lean reads and consistent `NotFoundException` handling.
+- Reusable schemas, DTOs, guards, decorators, service tokens, health module and logger module.
+- HTTP health endpoint (`GET /`) for every HTTP-enabled service.
+
+### Configuration and observability
+
+- Per-service `.env` files loaded through `@nestjs/config`.
+- Startup validation of every required variable with **Joi**, so a misconfigured service fails fast.
+- Structured request logging with **nestjs-pino** / **pino-pretty**.
+
+### Testing and delivery
+
+- Unit-test setup with **Vitest** (`pnpm test`).
+- Containerized end-to-end suite in `e2e/` that boots all services with MongoDB and checks:
+  - HTTP and TCP health of all four services.
+  - Registration, login and an authenticated create-and-fetch reservation flow.
+- Multi-stage **Docker** builds for each service with a production stage that installs production dependencies and runs the compiled output.
+- **Helm** chart with Deployments, Services, path-based Ingress, and secret-backed environment variables.
+- **GCP Cloud Build** pipeline and **AWS ECR** buildspec for image builds.
+
+## Tech stack
+
+| Area | Technologies |
+| --- | --- |
+| Runtime and framework | Node.js, NestJS 12, TypeScript (ESM) |
+| Data | MongoDB, Mongoose, `@nestjs/mongoose` |
+| Service communication | NestJS microservices (TCP transport), RxJS |
+| Security | Passport, `@nestjs/jwt`, bcryptjs, class-validator |
+| Payments | Stripe SDK (PaymentIntents, Checkout Sessions) |
+| Email | Nodemailer, Gmail OAuth2 |
+| Config and logging | `@nestjs/config`, Joi, nestjs-pino, pino-http |
+| Build and tooling | pnpm workspaces, Rspack, oxlint, Prettier |
+| Testing | Vitest, Jest, Supertest, Docker Compose |
+| Deployment | Docker, Kubernetes, Helm, GCP Cloud Build, AWS ECR |
+
+## Repository layout
+
+```text
+apps/
+  auth/            # registration, login, JWT, roles (HTTP + TCP)
+  reservations/    # booking REST API (HTTP)
+  payments/        # Stripe integration (TCP)
+  notifications/   # email delivery (TCP)
+libs/
+  common/          # shared repository, schemas, DTOs, guards, logger, health
+e2e/               # Docker Compose end-to-end suite
+k8s/sleeper/       # Helm chart (deployments, services, ingress)
+docker-compose.yaml
+cloudbuild.yaml    # GCP Cloud Build
+buildspec.yaml     # AWS CodeBuild / ECR
 ```
 
-## Run tests
+## Getting started
+
+### Prerequisites
+
+- Node.js 22+
+- pnpm
+- Docker and Docker Compose (for MongoDB and the e2e suite)
+- A Stripe account with test keys
+- A Google Cloud OAuth client with a refresh token for Gmail SMTP (notifications only)
+
+### Install
 
 ```bash
-# unit tests
-$ pnpm run test
-
-# e2e tests
-$ pnpm run test:e2e
-
-# test coverage
-$ pnpm run test:cov
+pnpm install
 ```
+
+### Configure environment variables
+
+Each service reads its own `.env` file. The files are git-ignored, so create them locally.
+
+`apps/reservations/.env`
+
+```env
+MONGODB_URI=mongodb://mongo:27017/sleeper
+PORT=3000
+AUTH_HOST=auth
+AUTH_PORT=3002
+PAYMENTS_HOST=payments
+PAYMENTS_PORT=3001
+```
+
+`apps/auth/.env`
+
+```env
+MONGODB_URI=mongodb://mongo:27017/sleeper
+JWT_SECRET=replace-with-a-long-random-secret
+JWT_EXPIRATION=3600
+HTTP_PORT=3001
+TCP_PORT=3002
+```
+
+`apps/payments/.env`
+
+```env
+PORT=3001
+NOTIFICATION_HOST=notifications
+NOTIFICATION_PORT=3000
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_SUCCESS_URL=http://localhost:3000/success
+STRIPE_CANCEL_URL=http://localhost:3000/cancel
+```
+
+`apps/notifications/.env`
+
+```env
+PORT=3000
+SMTP_USER=your-account@gmail.com
+GOOGLE_OAUTH_CLIENT_ID=...
+GOOGLE_OAUTH_CLIENT_SECRET=...
+GOOGLE_OAUTH_CLIENT_REFRESH_TOKEN=...
+```
+
+Hostnames such as `mongo`, `auth`, `payments` and `notifications` resolve inside Docker Compose. When running services directly on your machine, point these variables at `localhost` and give each service a distinct port, since they then share one host network.
+
+### Run with Docker Compose
+
+```bash
+docker compose up --build
+```
+
+This starts MongoDB and all four services. Only the reservations API (`3000`) and the auth API (`3001`) are published to the host; payments and notifications stay on the internal network.
+
+### Run a single service locally
+
+Start MongoDB first, then run any app in watch mode:
+
+```bash
+pnpm start:dev reservations
+pnpm start:dev auth
+pnpm start:dev payments
+pnpm start:dev notifications
+```
+
+### Build for production
+
+Build the app you want to run, then start its compiled entry point:
+
+```bash
+pnpm build reservations
+pnpm build auth
+pnpm build payments
+pnpm build notifications
+
+# examples
+node dist/apps/reservations/main.js
+node dist/apps/auth/main.js
+```
+
+## API
+
+### HTTP endpoints
+
+| Method | Endpoint | Auth | Description |
+| --- | --- | --- | --- |
+| `POST` | `/users` | Public | Register a user |
+| `POST` | `/auth/login` | Public | Log in, set the `Authentication` cookie and return the JWT |
+| `GET` | `/users` | JWT | Return the current user |
+| `POST` | `/reservations` | JWT | Create a reservation and charge it |
+| `GET` | `/reservations` | JWT | List reservations |
+| `GET` | `/reservations/:id` | JWT | Get one reservation |
+| `PATCH` | `/reservations/:id` | JWT | Update a reservation |
+| `DELETE` | `/reservations/:id` | JWT + `Admin` | Delete a reservation |
+| `GET` | `/` | Public | Health check |
+
+### Example flow
+
+Register:
+
+```bash
+curl -X POST http://localhost:3001/users \
+  -H "Content-Type: application/json" \
+  -d '{"email":"user@example.com","password":"StrongPass123!","roles":["Admin"]}'
+```
+
+Log in and store the session cookie:
+
+```bash
+curl -c cookies.txt -X POST http://localhost:3001/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"user@example.com","password":"StrongPass123!"}'
+```
+
+Create a reservation:
+
+```bash
+curl -b cookies.txt -X POST http://localhost:3000/reservations \
+  -H "Content-Type: application/json" \
+  -d '{
+    "startDate": "2026-01-10T00:00:00.000Z",
+    "endDate": "2026-01-12T00:00:00.000Z",
+    "charge": { "amount": 120.50 }
+  }'
+```
+
+### Microservice message patterns
+
+| Pattern | Service | Type | Payload |
+| --- | --- | --- | --- |
+| `authenticate` | `auth` | Request/response | `{ Authentication: string }` |
+| `create_charge` | `payments` | Request/response | `{ amount, email }` |
+| `create_checkout_session` | `payments` | Request/response | `{ amount, email, reservationId }` |
+| `notify_email` | `notifications` | Event | `{ email, text }` |
+
+## Testing
+
+Run the unit suite:
+
+```bash
+pnpm test
+pnpm test:cov
+```
+
+Run the containerized end-to-end suite. The e2e Compose file reuses the `sleeper-*:latest` images, so build them first:
+
+```bash
+docker build -t sleeper-reservations:latest -f apps/reservations/Dockerfile .
+docker build -t sleeper-auth:latest -f apps/auth/Dockerfile .
+docker build -t sleeper-payments:latest -f apps/payments/Dockerfile .
+docker build -t sleeper-notifications:latest -f apps/notifications/Dockerfile .
+
+pnpm test:e2e
+```
+
+The reservation test performs a real Stripe charge in test mode, so use Stripe test keys.
 
 ## Deployment
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+Each app has its own multi-stage Dockerfile and produces an image named `sleeper-<service>`. The Helm chart in `k8s/sleeper` defines one Deployment and Service per microservice plus an Ingress that routes `/reservations/*` and `/auth/*`.
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+The chart expects these Kubernetes Secrets:
 
-```bash
-$ pnpm install -g @nestjs/mau
-$ mau deploy
-```
+| Secret | Keys |
+| --- | --- |
+| `mongodb` | `connectionString` |
+| `jwt` | `jwtSecret` |
+| `stripe` | `apiKey` |
+| `google` | `clientSecret`, `refreshToken` |
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Observability
-
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-This project is already instrumented. To connect it, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
+Install or upgrade the release:
 
 ```bash
-$ npx @nestjs/observe link
+helm upgrade --install sleeper ./k8s/sleeper
 ```
 
-It writes the app key and secret into `.env` and makes every `nest start` script (`start`, `start:dev`, `start:debug`) load it. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
+CI/CD files:
 
-Or do it by hand: create an application and an API key at [observe.nestjs.com](https://observe.nestjs.com), and set the pair as `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment the app runs in.
+- `cloudbuild.yaml` builds and pushes all four images with Google Cloud Build.
+- `buildspec.yaml` builds and tags the images for AWS ECR.
+- `cluster.yaml` defines the EKS cluster (three `t2.micro` nodes in `eu-north-1`).
 
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
+## Design notes and next steps
 
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+- `createCharge` currently confirms payments with Stripe's test payment method `pm_card_visa`. A production flow should collect a payment method with Stripe Elements or rely on the Checkout Session redirect.
+- Checkout completion should be finalized through a Stripe webhook instead of trusting the browser redirect.
+- Reservation read/update/delete endpoints are JWT-protected but not yet scoped to the owning user. Adding an ownership filter would make them multi-tenant safe.
+- The auth service returns the full user document, including the password hash, to internal callers. Strip sensitive fields before returning a user across service boundaries.
+- Unit tests are scaffold-level; the main coverage today comes from the Dockerized e2e suite.
+- Consider an outbox/retry strategy for email events, and key rotation for JWT and Google OAuth credentials.
 
 ## License
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+No license has been declared for this project.
