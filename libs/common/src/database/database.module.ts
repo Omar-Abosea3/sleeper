@@ -1,18 +1,28 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule, ConfigService } from '@nestjs/config';
-import { ModelDefinition, MongooseModule } from '@nestjs/mongoose';
-import Joi from 'joi';
- 
-@Module({ 
-    imports:[MongooseModule.forRootAsync({
-        useFactory:(configService:ConfigService) => ({
-            uri:configService.get<string>('MONGODB_URI'),
+import { ConfigService } from '@nestjs/config';
+import { TypeOrmModule } from '@nestjs/typeorm';
+
+type EntityModels = Parameters<typeof TypeOrmModule.forFeature>[0];
+@Module({
+    imports: [TypeOrmModule.forRootAsync({
+        useFactory: (configService: ConfigService) => ({
+            type: "mysql",
+            host: configService.getOrThrow<string>('MYSQL_HOST'),
+            port: Number(configService.getOrThrow<string>('MYSQL_PORT')),
+            database: configService.getOrThrow<string>('MYSQL_DATABASE'),
+            username: configService.getOrThrow<string>('MYSQL_USERNAME'),
+            password: configService.getOrThrow<string>('MYSQL_PASSWORD'),
+            synchronize: configService.getOrThrow<string>('MYSQL_SYNCHRONIZE') === 'true',
+            autoLoadEntities: true,
+            extra: {
+                allowPublicKeyRetrieval: true,
+            },
         }),
-        inject:[ConfigService]
+        inject: [ConfigService]
     })]
 })
 export class DatabaseModule {
-    static forFeature(models:ModelDefinition[]){
-        return MongooseModule.forFeature(models);
+    static forFeature(models: EntityModels) {
+        return TypeOrmModule.forFeature(models);
     }
 }

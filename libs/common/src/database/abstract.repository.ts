@@ -1,47 +1,39 @@
 import { Logger, NotFoundException } from "@nestjs/common";
-import { AbstractDocument } from "./abstract.schema.js";
-import { Model, Types, QueryFilter, UpdateQuery } from "mongoose";
+import { AbstractEntity } from "./abstract.entity.js";
+import { EntityManager, FindOptionsRelations, FindOptionsWhere, QueryDeepPartialEntity, Repository } from "typeorm";
 
-export abstract class AbstractRepository<TDocument extends AbstractDocument> {
+export abstract class AbstractRepository<T extends AbstractEntity<T>> {
     protected abstract readonly logger:Logger;
-    constructor(protected readonly model:Model<TDocument>){}
-    async create(document:Omit<TDocument, '_id'>) : Promise<TDocument> {
-        const createdDocument = new this.model({
-            ...document,
-            _id:new Types.ObjectId()
-        });
-
-        return (await createdDocument.save()).toJSON() as unknown as TDocument;
+    constructor(private readonly itemRepository:Repository<T> , private readonly entityManager:EntityManager){}
+    async create(entity:T) : Promise<T> {
+        console.log('Repository received:', entity);
+    console.log('Repository properties:', Object.keys(entity));
+        return this.entityManager.save(entity)
     };
 
-    async findOne(filterQuery:QueryFilter<TDocument>):Promise<TDocument> {
-        const document = await this.model.findOne(filterQuery).lean<TDocument>(true);
-        if(!document){
-            this.logger.warn('document is not found' , filterQuery);
-            throw new NotFoundException('document is not found');
+    async findOne(where:FindOptionsWhere<T> , relations?:FindOptionsRelations<T>):Promise<T> {
+        const entity = await this.itemRepository.findOne({where , relations});
+        if(!entity){
+            this.logger.warn('entity is not found with this where' , where);
+            throw new NotFoundException('entity is not found');
         }
-        return document;
+        return entity;
     };
 
-    async findOneAndUpdate(filterQuery:QueryFilter<TDocument> , update:UpdateQuery<TDocument>):Promise<TDocument> {
-        const document = await this.model.findOneAndUpdate(filterQuery, update, {new:true}).lean<TDocument>(true);
-        if(!document){
-            this.logger.warn('document is not found' , filterQuery);
-            throw new NotFoundException('document is not found');
+    async findOneAndUpdate(where:FindOptionsWhere<T> , partialEntity:QueryDeepPartialEntity<T>):Promise<T> {
+        const updateResult  = await this.itemRepository.update(where , partialEntity)
+        if(!updateResult.affected){
+            this.logger.warn('entity is not found with this where' , where);
+            throw new NotFoundException('entity is not found');
         }
-        return document;
+        return this.findOne(where);
     };
 
-    async find(filterQuery:QueryFilter<TDocument>):Promise<TDocument[]> {
-        return this.model.find(filterQuery).lean<TDocument[]>(true);
+    async find(where: FindOptionsWhere<T>):Promise<T[]> {
+        return this.itemRepository.findBy(where);
     };
 
-    async findOneAndDelete(filterQuery:QueryFilter<TDocument>):Promise<TDocument> {
-        const deletedDocument = await this.model.findOneAndDelete(filterQuery).lean<TDocument>(true);
-        if(!deletedDocument){
-            this.logger.warn('document is not found' , filterQuery);
-            throw new NotFoundException('document is not found');
-        }
-        return deletedDocument;
+    async findOneAndDelete(where: FindOptionsWhere<T>) {
+        await this.itemRepository.delete(where);
     }
 } 

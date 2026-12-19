@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { UserDocument } from '@app/common';
+import { User } from '@app/common';
 import { type Response } from 'express';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -11,9 +11,9 @@ export class AuthService {
     private readonly configService: ConfigService,
     private readonly jwtService: JwtService,
   ) {}
-  async login(user: UserDocument, response: Response) {
+  async login(user: User, response: Response) {
     const tokenPyload: TokenPayload = {
-      userId: user._id.toHexString(),
+      userId: user.id,
     };
     const expires = new Date();
     expires.setSeconds(

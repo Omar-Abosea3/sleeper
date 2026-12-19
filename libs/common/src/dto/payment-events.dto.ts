@@ -1,11 +1,11 @@
-import { IsNotEmpty, IsOptional, IsString } from "class-validator";
+import { IsNotEmpty, IsNumber, IsOptional, IsString } from "class-validator";
 
 export const PAYMENT_SUCCEEDED_EVENT = "payment_succeeded";
 
 export const PAYMENT_FAILED_EVENT = "payment_failed";
 
 export class PaymentSucceededDto {
-    @IsString()
+    @IsNumber()
     @IsNotEmpty()
     reservationId:string;
     @IsString()
@@ -14,7 +14,7 @@ export class PaymentSucceededDto {
 }
 
 export class PaymentFailedDto {
-    @IsString()
+    @IsNumber()
     @IsNotEmpty()
     reservationId:string;
     @IsString()

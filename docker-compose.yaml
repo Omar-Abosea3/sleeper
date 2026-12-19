@@ -67,11 +67,24 @@ services:
     volumes:
       - .:/usr/src/app
       - notifications_node_modules:/usr/src/app/node_modules
-  mongo:
-    image: mongo
+  mysql:
+    image: mysql
+    env_file:
+      - .env
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p$${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
 
 volumes:
   reservations_node_modules:
   auth_node_modules:
   payments_node_modules:
   notifications_node_modules:
+  mysql_data:

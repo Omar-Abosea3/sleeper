@@ -2,10 +2,10 @@ import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { CreateReservationDto } from './dto/create-reservation.dto.js';
 import { UpdateReservationDto } from './dto/update-reservation.dto.js';
 import { ReservationRepository } from './reservation.repository.js';
-import { CheckoutSessionCreated, PaymentFailedDto, PAYMENTS_SERVICE, PaymentSucceededDto, UserDto } from '@app/common';
+import { CheckoutSessionCreated, PaymentFailedDto, PAYMENTS_SERVICE, PaymentSucceededDto, User } from '@app/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { lastValueFrom, map } from 'rxjs';
-import { ReservationStatus } from './models/reservation.schema.js';
+import { Reservation, ReservationStatus } from './models/reservation.entity.js';
 
 @Injectable()
 export class ReservationsService {
@@ -14,7 +14,7 @@ export class ReservationsService {
     private readonly reservationRepository: ReservationRepository,
     @Inject(PAYMENTS_SERVICE) private readonly paymentService: ClientProxy,
   ) { }
-  async create(createReservationDto: CreateReservationDto, user: UserDto) {
+  async create(createReservationDto: CreateReservationDto, user: User) {
     if(createReservationDto.charge.card){
       return this.createWithDirectCharge(createReservationDto,user);
     }
@@ -22,15 +22,14 @@ export class ReservationsService {
 
   }
 
-  private async createWithDirectCharge({ charge, ...createReservationDto }: CreateReservationDto, { email, _id: userId }: UserDto) {
+  private async createWithDirectCharge({ charge, ...createReservationDto }: CreateReservationDto, { email, id: userId }: User) {
     const paymentIntent = await lastValueFrom(
       this.paymentService.send<{ id: string }>('create_charge', {
         ...charge,
         email,
       })
     )
-
-    return this.reservationRepository.create({
+    const reservation = Reservation.from({
       ...createReservationDto,
       amount: charge.amount,
       status: ReservationStatus.CONFIRMED,
@@ -38,27 +37,30 @@ export class ReservationsService {
       userId,
       invoiceId: paymentIntent.id
     });
+    return this.reservationRepository.create(reservation);
   }
 
-  private async createWithCheckoutSession({ charge, ...createReservationDto }: CreateReservationDto, { email, _id: userId }: UserDto){
-    const reservation = await this.reservationRepository.create({
+  private async createWithCheckoutSession({ charge, ...createReservationDto }: CreateReservationDto, { email, id: userId }: User){
+    const reservation = Reservation.from({
       ...createReservationDto,
       amount:charge.amount,
       timestamp:new Date(),
       userId,
       status:ReservationStatus.PENDING
     });
+    
+    const createdReservation = await this.reservationRepository.create(reservation);
 
     const session = await lastValueFrom(
       this.paymentService.send<CheckoutSessionCreated>('create_checkout_session' , {
         amount:charge.amount,
         email,
-        reservationId:reservation._id.toHexString()
+        reservationId:createdReservation.id.toString()
       })
     );
 
-    const updatedReservation = await this.reservationRepository.findOneAndUpdate({_id:reservation._id},{
-      $set:{checkoutSessionId:session.id}
+    const updatedReservation = await this.reservationRepository.findOneAndUpdate({id:reservation.id},{
+      checkoutSessionId:session.id
     });
     return {...updatedReservation, paymentUrl:session.url}
   }
@@ -66,19 +68,19 @@ export class ReservationsService {
     return this.reservationRepository.find({});
   }
 
-  async findOne(_id: string) {
-    return this.reservationRepository.findOne({ _id });
+  async findOne(id: number) {
+    return this.reservationRepository.findOne({ id });
   }
 
-  async update(_id: string, updateReservationDto: UpdateReservationDto) {
+  async update(id: number, updateReservationDto: UpdateReservationDto) {
     return this.reservationRepository.findOneAndUpdate(
-      { _id },
-      { $set: updateReservationDto },
+      { id },
+      updateReservationDto,
     );
   }
 
-  async remove(_id: string) {
-    return this.reservationRepository.findOneAndDelete({ _id });
+  async remove(id: number) {
+    return this.reservationRepository.findOneAndDelete({ id });
   }
 
   async handlePaymentSucceeded({
@@ -87,7 +89,7 @@ export class ReservationsService {
   }:PaymentSucceededDto){
     this.logger.log(`payment succeeded for reservation : ${reservationId}`);
     try {
-      await this.reservationRepository.findOneAndUpdate({_id:reservationId} ,{$set:{status:ReservationStatus.CONFIRMED , invoiceId: paymentIntentId}})
+      await this.reservationRepository.findOneAndUpdate({id:+reservationId} ,{status:ReservationStatus.CONFIRMED , invoiceId: paymentIntentId})
     } catch (err) {
       if (err instanceof NotFoundException){
         throw err
@@ -101,7 +103,7 @@ export class ReservationsService {
   }:PaymentFailedDto){
     this.logger.log(`payment faild for reservation : ${reservationId}`);
     try {
-      await this.reservationRepository.findOneAndUpdate({_id:reservationId , status:ReservationStatus.PENDING} ,{$set:{status:ReservationStatus.CANCELLED}})
+      await this.reservationRepository.findOneAndUpdate({id:+reservationId , status:ReservationStatus.PENDING} ,{status:ReservationStatus.CANCELLED})
     } catch (err) {
       if (err instanceof NotFoundException){
         throw err

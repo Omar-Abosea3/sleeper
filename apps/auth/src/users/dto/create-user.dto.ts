@@ -1,5 +1,7 @@
-import {IsArray, IsEmail, IsNotEmpty, IsOptional, IsString, IsStrongPassword} from 'class-validator';
-export class CreateUserDTO {
+import {IsArray, IsEmail, IsNotEmpty, IsOptional, IsString, IsStrongPassword, ValidateNested} from 'class-validator';
+import { RoleDto } from './role.dto.js';
+import { Type } from 'class-transformer';
+export class CreateUserDto {
     @IsEmail()
     email:string;
     @IsStrongPassword()
@@ -7,7 +9,7 @@ export class CreateUserDTO {
 
     @IsOptional()
     @IsArray()
-    @IsString({each:true})
-    @IsNotEmpty({each:true})
-    roles?:string[]
+    @ValidateNested()
+    @Type(() => RoleDto)
+    roles?:RoleDto[]
 }
