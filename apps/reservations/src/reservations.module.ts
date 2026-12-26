@@ -22,7 +22,8 @@ import { AUTH_SERVICE } from '@app/common';
       isGlobal: true,
       validationSchema: Joi.object({
         MONGODB_URI: Joi.string().required(),
-        PORT: Joi.number().required(),
+        RABBITMQ_URI: Joi.string().required(),
+        HTTP_PORT: Joi.number().required(),
         AUTH_HOST: Joi.string().required(),
         AUTH_PORT: Joi.number().required(),
         PAYMENTS_HOST: Joi.string().required(),
@@ -34,10 +35,10 @@ import { AUTH_SERVICE } from '@app/common';
       {
         name: AUTH_SERVICE,
         useFactory: (configService: ConfigService) => ({
-          transport: Transport.TCP,
+          transport: Transport.RMQ,
           options: {
-            host: configService.get('AUTH_HOST'),
-            port: configService.get('AUTH_PORT'),
+            urls: [configService.getOrThrow<string>("RABBITMQ_URI")],
+            queue: "auth",
           },
         }),
         inject: [ConfigService],
@@ -45,10 +46,10 @@ import { AUTH_SERVICE } from '@app/common';
       {
         name: PAYMENTS_SERVICE,
         useFactory: (configService: ConfigService) => ({
-          transport: Transport.TCP,
+          transport: Transport.RMQ,
           options: {
-            host: configService.get('PAYMENTS_HOST'),
-            port: configService.get('PAYMENTS_PORT'),
+            urls: [configService.getOrThrow<string>("RABBITMQ_URI")],
+            queue: "payment",
           },
         }),
         inject: [ConfigService],

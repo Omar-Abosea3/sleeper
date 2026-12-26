@@ -68,6 +68,10 @@ services:
       - notifications_node_modules:/usr/src/app/node_modules
   mongo:
     image: mongo
+  rabbitmq:
+    image: rabbitmq
+    ports:
+      - "5672:5672"
 
 volumes:
   reservations_node_modules:
